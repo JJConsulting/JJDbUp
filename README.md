@@ -14,7 +14,7 @@ Add the packages to `MyApp.Migrations.csproj`:
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="JJConsulting.DbUp" Version="2.0.2" />
+  <PackageReference Include="JJConsulting.DbUp" Version="2.1.0" />
   <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 </ItemGroup>
 ```
@@ -122,7 +122,6 @@ The runner needs database access. A migration failure stops the job. Run one mig
 | `DependencyDirective` | `#requires` | Directive used to MyApp programmable objects by dependency. |
 | `EnsureDatabase` | `true` | Create the database if it does not exist. |
 | `ScriptsToMarkAsExecuted` | `null` | Optional migration names to record without executing SQL. Omitted, `null`, and empty selections mark no scripts; pending migrations run normally. |
-
 DbUp verifies the configured `Schema` before executing scripts. Before baseline adoption, the library explicitly calls DbUp's `VerifySchema()` and then `MarkAsExecuted()`, without executing the baseline SQL. `EnsureDatabase` controls database creation only. The connection user must have permission to create the schema when it does not exist.
 
 The connection user's effective default schema must match `Schema`. JJDbUp checks this before applying scripts or marking migrations as executed and reports both schema names if they differ.
@@ -202,6 +201,16 @@ If an existing database already has a migration's changes, add its filename to `
 ```
 
 Names are relative to `<BaseNamespace>.Migrations.`, include `.sql`, and must match the embedded resource casing exactly. For a resource in a subfolder, use the dotted relative name, for example `Initial.V001_CreateMyApp.sql`. Missing or invalid names cause an error before database creation or script execution. Other pending migrations still run normally.
+
+## Removing programmable objects
+
+Deleting a programmable object script file is enough to remove the object; no migration and no configuration are needed.
+
+Before the programmable objects are applied, JJDbUp looks for scripts recorded in `ProgrammableObjectJournal` whose file no longer exists. For each one it drops the object and deletes the script's rows from the journal. The object name comes from the file name, so the file must be named after the object it creates: `oms.SP_X.sql` drops `[oms].[SP_X]`, and `SP_X.sql` drops `[<Schema>].[SP_X]`. Only procedures, views, functions and triggers are dropped; a table with the same name is kept. Tables are removed with migrations.
+
+Restoring a deleted file creates the object again, because the script is no longer in the journal. JJDbUp also keeps only the newest journal row of each script, so a script that goes back to an older version (for example after `git revert` or a branch switch) runs again.
+
+The synchronization runs in its own transaction. Failures raise `DatabaseMigrationException` with the stage `Programmable object sync`.
 
 ## Validation and failures
 

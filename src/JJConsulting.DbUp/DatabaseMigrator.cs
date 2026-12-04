@@ -25,6 +25,15 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
         Assembly scriptAssembly,
         DbUpOptions options)
     {
+        Migrate(scriptAssembly, options, _ => true);
+    }
+
+    // includeScript permite que os testes simulem arquivos de script apagados sem gerar assemblies diferentes.
+    internal static void Migrate(
+        Assembly scriptAssembly,
+        DbUpOptions options,
+        Func<string, bool> includeScript)
+    {
         ValidateOptions(scriptAssembly, options);
         ValidateScripts(scriptAssembly, options);
 
@@ -56,7 +65,7 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
             }
 
             // Seleciona somente os scripts informados; os demais continuam pendentes.
-            var result = BuildMigrationsUpgrader(scriptAssembly, options, scriptsToMark)
+            var result = BuildMigrationsUpgrader(scriptAssembly, options, includeScript, scriptsToMark)
                 .MarkAsExecuted();
             if (!result.Successful)
             {
@@ -68,7 +77,7 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
         }
 
         var migrationsUpgrader =
-            BuildMigrationsUpgrader(scriptAssembly, options);
+            BuildMigrationsUpgrader(scriptAssembly, options, includeScript);
 
         UpgradeOrThrow(
             migrationsUpgrader,
@@ -79,7 +88,20 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
         // =================================================
 
         var programmableObjectsUpgrader =
-            BuildProgrammableObjectsUpgrader(scriptAssembly, options);
+            BuildProgrammableObjectsUpgrader(scriptAssembly, options, includeScript);
+
+        var currentScripts = programmableObjectsUpgrader.GetDiscoveredScripts()
+            .Select(script => script.Name)
+            .ToHashSet();
+
+        try
+        {
+            ProgrammableObjectSynchronizer.Synchronize(options, currentScripts);
+        }
+        catch (Exception exception)
+        {
+            throw new DatabaseMigrationException("Programmable object sync", null, exception);
+        }
 
         UpgradeOrThrow(
             programmableObjectsUpgrader,
@@ -151,6 +173,7 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
     private static UpgradeEngine BuildMigrationsUpgrader(
         Assembly scriptAssembly,
         DbUpOptions options,
+        Func<string, bool> includeScript,
         HashSet<string>? scriptsToMark = null)
     {
         return DeployChanges.To
@@ -163,6 +186,7 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
                     IsMigration(
                         scriptName,
                         options.MigrationsPrefix)
+                    && includeScript(scriptName)
                     && (scriptsToMark == null || scriptsToMark.Contains(scriptName)))
             .LogToConsole()
             .JournalToSqlTable(
@@ -174,7 +198,8 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
 
     private static UpgradeEngine BuildProgrammableObjectsUpgrader(
         Assembly scriptAssembly,
-        DbUpOptions options)
+        DbUpOptions options,
+        Func<string, bool> includeScript)
     {
         return DeployChanges.To
             .SqlDatabase(options.ConnectionString, options.Schema)
@@ -183,7 +208,8 @@ public class DatabaseMigrator (IOptions<DbUpOptions> options)
                 scriptName =>
                     IsProgrammableObject(
                         scriptName,
-                        options.ProgrammableObjectsPrefix))
+                        options.ProgrammableObjectsPrefix)
+                    && includeScript(scriptName))
             .WithScriptSorter(scripts =>
                 scripts.ToList().OrderByDependency(
                     options.DependencyDirective))

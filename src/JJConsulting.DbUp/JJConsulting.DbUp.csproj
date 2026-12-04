@@ -19,6 +19,8 @@
 		<PackageReference Include="Microsoft.Data.SqlClient" />
 		<PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
 
+		<InternalsVisibleTo Include="JJConsulting.DbUp.Tests" />
+
 	</ItemGroup>
 
 	<ItemGroup>
